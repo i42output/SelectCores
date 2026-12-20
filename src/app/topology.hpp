@@ -45,7 +45,7 @@ namespace selectcores
         std::uint64_t used(bool aAllThreads) const { return aAllThreads ? processors : processors & (~processors + 1); }
     };
 
-    // The cores that can be selected, best first: choosing n cores means the first n of these.
+    // The cores that can be selected, best first: choosing a range of n cores means the first n of these.
     struct topology
     {
         std::uint16_t group = 0; // the processor group they are all in
@@ -53,8 +53,8 @@ namespace selectcores
         std::vector<core> cores;
 
         bool multithreaded() const;
-        // The logical processors to use for aCount cores.
-        std::uint64_t processors(std::uint32_t aCount, bool aAllThreads) const;
+        // The logical processors to use for some of the cores. Bit n of aCores is cores[n].
+        std::uint64_t processors(std::uint64_t aCores, bool aAllThreads) const;
     };
 
     topology query_topology();

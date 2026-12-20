@@ -38,11 +38,12 @@ namespace selectcores
         return std::any_of(cores.begin(), cores.end(), [](const core& c) { return std::popcount(c.processors) > 1; });
     }
 
-    std::uint64_t topology::processors(std::uint32_t aCount, bool aAllThreads) const
+    std::uint64_t topology::processors(std::uint64_t aCores, bool aAllThreads) const
     {
         std::uint64_t result = 0;
-        for (std::size_t i = 0; i < aCount && i < cores.size(); ++i)
-            result |= cores[i].used(aAllThreads);
+        for (std::size_t i = 0; i < cores.size(); ++i)
+            if (aCores & (1ull << i))
+                result |= cores[i].used(aAllThreads);
         return result;
     }
 

@@ -52,6 +52,7 @@ namespace selectcores
         // All in units of 1/96 inch.
         constexpr int Margin = 16;
         constexpr int Gap = 6;
+        constexpr int ToolbarHeight = 30;
         constexpr int LegendHeight = 18;
         constexpr int CheckboxHeight = 24;
         constexpr int HeadlineHeight = 24;
@@ -103,10 +104,25 @@ namespace selectcores
 
         void save_selection(const selection& aSelection)
         {
-            DWORD const cores = aSelection.cores;
+            DWORD const cores = aSelection.range;
             DWORD const allThreads = aSelection.allThreads ? 1 : 0;
+            DWORD const individual = aSelection.individual ? 1 : 0;
             RegSetKeyValueW(HKEY_CURRENT_USER, SettingsKey, L"Cores", REG_DWORD, &cores, sizeof(cores));
             RegSetKeyValueW(HKEY_CURRENT_USER, SettingsKey, L"AllThreads", REG_DWORD, &allThreads, sizeof(allThreads));
+            RegSetKeyValueW(HKEY_CURRENT_USER, SettingsKey, L"Individual", REG_DWORD, &individual, sizeof(individual));
+            RegSetKeyValueW(HKEY_CURRENT_USER, SettingsKey, L"Picked", REG_QWORD, &aSelection.picked, sizeof(aSelection.picked));
+        }
+
+        void save_position(const POINT& aPosition)
+        {
+            RegSetKeyValueW(HKEY_CURRENT_USER, SettingsKey, L"Position", REG_BINARY, &aPosition, sizeof(aPosition));
+        }
+
+        bool load_position(POINT& aPosition)
+        {
+            DWORD size = sizeof(aPosition);
+            return RegGetValueW(HKEY_CURRENT_USER, SettingsKey, L"Position", RRF_RT_REG_BINARY, nullptr, &aPosition, &size) == ERROR_SUCCESS &&
+                size == sizeof(aPosition);
         }
 
         void add_rounded_rectangle(Gdiplus::GraphicsPath& aPath, const Gdiplus::RectF& aRect, float aRadius)
@@ -189,6 +205,14 @@ namespace selectcores
 
         class window
         {
+            // The two icons above the grid.
+            enum class mode
+            {
+                None,
+                Range,
+                Individual
+            };
+
         public:
             explicit window(const topology& aTopology) :
                 iTopology{ aTopology }, iSelection{ load_selection(aTopology) }, iDark{ dark_mode() }
@@ -224,6 +248,10 @@ namespace selectcores
                 for (UINT const message : { static_cast<UINT>(WM_DROPFILES), static_cast<UINT>(WM_COPYDATA), CopyGlobalData })
                     ChangeWindowMessageFilterEx(iHandle, message, MSGFLT_ALLOW, nullptr);
 
+                // Move first: the size depends on the DPI of the monitor that it ends up on.
+                POINT position;
+                if (load_position(position) && reachable(position))
+                    SetWindowPos(iHandle, nullptr, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                 iDpi = GetDpiForWindow(iHandle);
                 SIZE const size = outer_size(iDpi);
                 SetWindowPos(iHandle, nullptr, 0, 0, size.cx, size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -258,11 +286,23 @@ namespace selectcores
                     return 1;
                 case WM_MOUSEMOVE:
                     track_mouse();
-                    hover(core_at(GET_X_LPARAM(aLparam), GET_Y_LPARAM(aLparam)));
+                    hover(core_at(GET_X_LPARAM(aLparam), GET_Y_LPARAM(aLparam)), mode_at(GET_X_LPARAM(aLparam), GET_Y_LPARAM(aLparam)));
                     return 0;
                 case WM_MOUSELEAVE:
                     iTracking = false;
-                    hover(0);
+                    hover(0, mode::None);
+                    return 0;
+                case WM_MOVE:
+                    if (!IsIconic(iHandle)) // a minimized window is moved out of sight
+                    {
+                        RECT r;
+                        GetWindowRect(iHandle, &r);
+                        iPosition = { r.left, r.top };
+                    }
+                    return 0;
+                case WM_ENDSESSION: // Windows is shutting down, and won't destroy the window
+                    if (aWparam)
+                        save_position(iPosition);
                     return 0;
                 case WM_LBUTTONDOWN:
                     click(GET_X_LPARAM(aLparam), GET_Y_LPARAM(aLparam));
@@ -289,11 +329,19 @@ namespace selectcores
                     }
                     return 0;
                 case WM_DESTROY:
+                    save_position(iPosition);
                     PostQuitMessage(0);
                     return 0;
                 default:
                     return DefWindowProcW(iHandle, aMessage, aWparam, aLparam);
                 }
+            }
+
+            // Whether enough of the title bar would be on a monitor to take hold of. Monitors come and go.
+            bool reachable(const POINT& aPosition) const
+            {
+                POINT const title = { aPosition.x + outer_size(96).cx / 2, aPosition.y + GetSystemMetrics(SM_CYCAPTION) / 2 };
+                return MonitorFromPoint(title, MONITOR_DEFAULTTONULL) != nullptr;
             }
 
             // Layout ------------------------------------------------------------------------------------
@@ -306,7 +354,8 @@ namespace selectcores
             int grid_width() const { return iColumns * iCell + (iColumns - 1) * Gap; }
             int grid_height() const { return iRows * iCell + (iRows - 1) * Gap; }
             int width() const { return std::max(grid_width() + 2 * Margin, MinimumWidth); }
-            int legend_top() const { return Margin + grid_height() + 10; }
+            int grid_top() const { return Margin + ToolbarHeight + 10; }
+            int legend_top() const { return grid_top() + grid_height() + 10; }
             int checkbox_top() const { return legend_top() + LegendHeight * static_cast<int>(iTypes.size()) + 6; }
             int headline_top() const { return checkbox_top() + (iTopology.multithreaded() ? CheckboxHeight + 6 : 0); }
             int height() const { return headline_top() + HeadlineHeight + StatusHeight + Margin / 2; }
@@ -322,7 +371,7 @@ namespace selectcores
             {
                 int const index = static_cast<int>(aNumber) - 1;
                 int const left = (width() - grid_width()) / 2;
-                return { scaled(left + (index % iColumns) * (iCell + Gap)), scaled(Margin + (index / iColumns) * (iCell + Gap)),
+                return { scaled(left + (index % iColumns) * (iCell + Gap)), scaled(grid_top() + (index / iColumns) * (iCell + Gap)),
                     scaled(iCell), scaled(iCell) };
             }
 
@@ -331,7 +380,20 @@ namespace selectcores
                 return { scaled(Margin), scaled(checkbox_top()), scaled(width() - 2 * Margin), scaled(CheckboxHeight) };
             }
 
-            // Cores are counted from one here: choosing the nth chip chooses n cores. Zero if there's no core
+            Gdiplus::RectF mode_rectangle(mode aMode) const
+            {
+                return { scaled(Margin + (aMode == mode::Individual ? ToolbarHeight + 4 : 0)), scaled(Margin), scaled(ToolbarHeight), scaled(ToolbarHeight) };
+            }
+
+            mode mode_at(int aX, int aY) const
+            {
+                for (mode const m : { mode::Range, mode::Individual })
+                    if (mode_rectangle(m).Contains(static_cast<float>(aX), static_cast<float>(aY)))
+                        return m;
+                return mode::None;
+            }
+
+            // Cores are counted from one here: in a range, choosing the nth chip chooses n cores. Zero if there's no core
             // there. What's written on the chip is Task Manager's numbering, which is something else.
             std::uint32_t core_at(int aX, int aY) const
             {
@@ -353,44 +415,97 @@ namespace selectcores
                 iTracking = TrackMouseEvent(&event) != FALSE;
             }
 
-            void hover(std::uint32_t aCore)
+            void hover(std::uint32_t aCore, mode aMode)
             {
-                if (aCore == iHovered)
+                if (aCore == iHovered && aMode == iHoveredMode)
                     return;
                 iHovered = aCore;
+                iHoveredMode = aMode;
                 InvalidateRect(iHandle, nullptr, FALSE);
             }
 
             void click(int aX, int aY)
             {
-                if (std::uint32_t const n = core_at(aX, aY))
-                    select(n);
+                iCursor = 0;
+                if (mode const m = mode_at(aX, aY); m != mode::None)
+                    set_mode(m);
+                else if (std::uint32_t const n = core_at(aX, aY))
+                {
+                    if (iSelection.individual)
+                        toggle_core(n);
+                    else
+                        select(n);
+                }
                 else if (iTopology.multithreaded() && checkbox_rectangle().Contains(static_cast<float>(aX), static_cast<float>(aY)))
                     toggle_threads();
             }
 
             void key(WPARAM aKey)
             {
-                int const current = static_cast<int>(iSelection.cores);
+                // The arrow keys change the end of the range, or which core Space would pick.
+                int const current = static_cast<int>(iSelection.individual ? iCursor : iSelection.range);
+                auto const go = [this](int aCore)
+                {
+                    if (!iSelection.individual)
+                        return select(aCore);
+                    iCursor = clamped(aCore);
+                    InvalidateRect(iHandle, nullptr, FALSE);
+                };
                 switch (aKey)
                 {
-                case VK_LEFT:  select(current - 1); break;
-                case VK_RIGHT: select(current + 1); break;
-                case VK_UP:    select(current - iColumns); break;
-                case VK_DOWN:  select(current + iColumns); break;
-                case VK_HOME:  select(1); break;
-                case VK_END:   select(static_cast<int>(core_count())); break;
+                case VK_LEFT:  go(current - 1); break;
+                case VK_RIGHT: go(current + 1); break;
+                case VK_UP:    go(current - iColumns); break;
+                case VK_DOWN:  go(current + iColumns); break;
+                case VK_HOME:  go(1); break;
+                case VK_END:   go(static_cast<int>(core_count())); break;
                 case VK_SPACE:
+                    if (iSelection.individual && iCursor != 0)
+                        toggle_core(iCursor);
+                    break;
+                case 'R':      set_mode(mode::Range); break;
+                case 'I':      set_mode(mode::Individual); break;
+                case 'T':
                     if (iTopology.multithreaded())
                         toggle_threads();
                     break;
                 }
             }
 
+            std::uint32_t clamped(int aCore) const
+            {
+                return static_cast<std::uint32_t>(std::clamp(aCore, 1, static_cast<int>(core_count())));
+            }
+
+            void set_mode(mode aMode)
+            {
+                bool const individual = aMode == mode::Individual;
+                if (individual == iSelection.individual)
+                    return;
+                if (individual && iSelection.picked == 0)
+                    iSelection.picked = iSelection.cores(); // the first time, start from the range
+                iSelection.individual = individual;
+                iCursor = 0;
+                selection_changed();
+            }
+
             void select(int aCount)
             {
-                iSelection.cores = static_cast<std::uint32_t>(std::clamp(aCount, 1, static_cast<int>(core_count())));
+                iSelection.range = clamped(aCount);
                 selection_changed();
+            }
+
+            void toggle_core(std::uint32_t aNumber)
+            {
+                std::uint64_t const picked = iSelection.picked ^ (1ull << (aNumber - 1));
+                if (picked != 0) // a program has to run somewhere
+                    iSelection.picked = picked;
+                selection_changed();
+                if (picked == 0)
+                {
+                    iHovered = 0;
+                    iStatus = { L"At least one core has to stay selected.", true };
+                }
             }
 
             void toggle_threads()
@@ -432,6 +547,7 @@ namespace selectcores
                         break; // leave it on show
                 }
                 SetCursor(oldCursor);
+                iHoveredMode = mode::None;
                 iHovered = 0; // the pointer is over a chip now, but the result matters more
                 InvalidateRect(iHandle, nullptr, FALSE);
             }
@@ -477,12 +593,48 @@ namespace selectcores
             {
                 prepare(aGraphics);
                 aGraphics.Clear(colors().background);
+                draw_toolbar(aGraphics);
                 for (std::uint32_t n = 1; n <= core_count(); ++n)
                     draw_core(aGraphics, n);
                 draw_legend(aGraphics);
                 if (iTopology.multithreaded())
                     draw_checkbox(aGraphics);
                 draw_status(aGraphics);
+            }
+
+            void draw_toolbar(Gdiplus::Graphics& aGraphics)
+            {
+                for (mode const m : { mode::Range, mode::Individual })
+                {
+                    bool const chosen = (m == mode::Individual) == iSelection.individual;
+                    Gdiplus::RectF const button = mode_rectangle(m);
+                    if (chosen)
+                        fill_rounded_rectangle(aGraphics, button, scaled(5), colors().accent);
+                    else
+                    {
+                        Gdiplus::GraphicsPath path;
+                        add_rounded_rectangle(path, button, scaled(5));
+                        Gdiplus::Pen const pen{ m == iHoveredMode ? colors().text : colors().outline, scaled(1) };
+                        aGraphics.DrawPath(&pen, &path);
+                    }
+
+                    // A small grid of cores: the first few of them, or some here and there.
+                    constexpr unsigned RangePattern = 0b000011111;
+                    constexpr unsigned IndividualPattern = 0b010100001;
+                    unsigned const pattern = m == mode::Range ? RangePattern : IndividualPattern;
+                    Gdiplus::Color const ink = chosen ? colors().background : colors().text;
+                    Gdiplus::Color const faint{ 80, ink.GetR(), ink.GetG(), ink.GetB() };
+                    for (int i = 0; i < 9; ++i)
+                    {
+                        Gdiplus::SolidBrush const brush{ pattern & (1u << i) ? ink : faint };
+                        aGraphics.FillRectangle(&brush, button.X + scaled(7 + i % 3 * 6), button.Y + scaled(7 + i / 3 * 6), scaled(4), scaled(4));
+                    }
+                }
+                Gdiplus::RectF const last = mode_rectangle(mode::Individual);
+                float const left = last.GetRight() + scaled(10);
+                draw_text(aGraphics, iSelection.individual ? L"Individual cores" : L"Range of cores",
+                    { left, last.Y, scaled(width() - Margin) - left, last.Height }, scaled(13), Gdiplus::FontStyleRegular,
+                    colors().text, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter);
             }
 
             void draw_core(Gdiplus::Graphics& aGraphics, std::uint32_t aNumber)
@@ -501,16 +653,17 @@ namespace selectcores
                     { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f },
                     { 0.0f, 1.0f, 0.0f, 0.0f, 0.0f },
                     { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f },
-                    { 0.0f, 0.0f, 0.0f, aNumber <= iSelection.cores ? 1.0f : UnusedOpacity, 0.0f },
+                    { 0.0f, 0.0f, 0.0f, iSelection.includes(aNumber - 1) ? 1.0f : UnusedOpacity, 0.0f },
                     { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f } } };
                 Gdiplus::ImageAttributes attributes;
                 attributes.SetColorMatrix(&opacity);
                 Gdiplus::Rect const target{ static_cast<int>(std::lround(place.X)), static_cast<int>(std::lround(place.Y)), size, size };
                 aGraphics.DrawImage(&chip, target, 0, 0, size, size, Gdiplus::UnitPixel, &attributes);
 
-                if (aNumber == iSelection.cores || aNumber == iHovered)
+                // The end of the range or, if cores are being picked with the keyboard, where that has got to.
+                bool const selected = aNumber == (iSelection.individual ? iCursor : iSelection.range);
+                if (selected || aNumber == iHovered)
                 {
-                    bool const selected = aNumber == iSelection.cores;
                     Gdiplus::RectF ring{ static_cast<float>(target.X), static_cast<float>(target.Y), static_cast<float>(size), static_cast<float>(size) };
                     ring.Inflate(scaled(1), scaled(1));
                     Gdiplus::GraphicsPath path;
@@ -563,10 +716,10 @@ namespace selectcores
 
             void draw_status(Gdiplus::Graphics& aGraphics)
             {
-                std::wstring headline = std::to_wstring(iSelection.cores) + L" of " + count_of(core_count(), L"core");
+                std::wstring headline = std::to_wstring(iSelection.count()) + L" of " + count_of(core_count(), L"core");
                 if (iTopology.multithreaded())
                     headline += L", " + count_of(static_cast<std::uint32_t>(
-                        std::popcount(iTopology.processors(iSelection.cores, iSelection.allThreads))), L"CPU");
+                        std::popcount(iTopology.processors(iSelection.cores(), iSelection.allThreads))), L"CPU");
                 float const textWidth = scaled(width() - 2 * Margin);
                 draw_text(aGraphics, headline, { scaled(Margin), scaled(headline_top()), textWidth, scaled(HeadlineHeight) },
                     scaled(15), Gdiplus::FontStyleBold, colors().text, Gdiplus::StringAlignmentNear, Gdiplus::StringAlignmentCenter);
@@ -575,6 +728,10 @@ namespace selectcores
                 bool warning = false;
                 if (iHovered != 0)
                     message = describe(iHovered);
+                else if (iHoveredMode == mode::Range)
+                    message = L"Select a range: click a core to use that one and all those before it.";
+                else if (iHoveredMode == mode::Individual)
+                    message = L"Select individual cores: click each core to turn it on or off.";
                 else if (!iStatus.message.empty())
                 {
                     message = iStatus.message;
@@ -582,7 +739,7 @@ namespace selectcores
                 }
                 else
                 {
-                    message = L"Drop a shortcut here to start it on " + count_of(iSelection.cores, L"core") + L".";
+                    message = L"Drop a shortcut here to start it on " + count_of(iSelection.count(), L"core") + L".";
                     if (iTopology.hiddenByGroup != 0)
                         message += L" Another " + count_of(iTopology.hiddenByGroup, L"core") +
                             L" can\u2019t be offered, being in a different processor group.";
@@ -612,6 +769,9 @@ namespace selectcores
             int iCell;
             std::vector<core_type> iTypes; // the types present, best first
             std::uint32_t iHovered = 0;
+            mode iHoveredMode = mode::None;
+            std::uint32_t iCursor = 0; // the core that Space would pick; zero until an arrow key is used
+            POINT iPosition = {};
             bool iTracking = false;
             launch_result iStatus; // of the last drop
         };
@@ -626,7 +786,15 @@ namespace selectcores
             return RegGetValueW(HKEY_CURRENT_USER, SettingsKey, aName, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS ? value : aDefault;
         };
         auto const count = static_cast<DWORD>(aTopology.cores.size());
-        return { std::clamp<DWORD>(read(L"Cores", count), 1, count), read(L"AllThreads", 0) != 0 };
+        selection result;
+        result.range = std::clamp<DWORD>(read(L"Cores", count), 1, count);
+        result.allThreads = read(L"AllThreads", 0) != 0;
+        std::uint64_t picked = 0;
+        DWORD size = sizeof(picked);
+        if (RegGetValueW(HKEY_CURRENT_USER, SettingsKey, L"Picked", RRF_RT_REG_QWORD, nullptr, &picked, &size) == ERROR_SUCCESS)
+            result.picked = count >= 64 ? picked : picked & ((1ull << count) - 1ull); // in case the CPU has changed
+        result.individual = result.picked != 0 && read(L"Individual", 0) != 0;
+        return result;
     }
 
     int run_window(const topology& aTopology)

@@ -21,7 +21,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 # The version is in res/SelectCores.rc as well.
-project(SelectCores VERSION 1.0.0 LANGUAGES CXX RC)
+project(SelectCores VERSION 1.1.0 LANGUAGES CXX RC)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SelectCores is a Windows utility.")

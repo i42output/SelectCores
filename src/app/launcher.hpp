@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <bit>
 #include <string>
 
 #include "app/topology.hpp"
@@ -30,8 +31,18 @@ namespace selectcores
 {
     struct selection
     {
-        std::uint32_t cores = 1;
-        bool allThreads = false; // all of each core's hardware threads, rather than one per core
+        std::uint32_t range = 1;     // the first so many cores...
+        bool allThreads = false;     // all of each core's hardware threads, rather than one per core
+        bool individual = false;     // ...or, if this is set, the ones picked below
+        std::uint64_t picked = 0;    // bit n is topology::cores[n]
+
+        // In the same form as `picked`.
+        std::uint64_t cores() const
+        {
+            return individual ? picked : range >= 64 ? ~0ull : (1ull << range) - 1ull;
+        }
+        bool includes(std::size_t aCore) const { return (cores() & (1ull << aCore)) != 0; }
+        std::uint32_t count() const { return static_cast<std::uint32_t>(std::popcount(cores())); }
     };
 
     // The message is a sentence for the user.

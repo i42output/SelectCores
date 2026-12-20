@@ -33,6 +33,25 @@
 
 namespace
 {
+    // The cores that have any of the CPUs in a list like "0,2,4".
+    std::uint64_t cores_with(const wchar_t* aCpus, const selectcores::topology& aTopology)
+    {
+        std::uint64_t processors = 0;
+        while (*aCpus != L'\0')
+        {
+            wchar_t* end = nullptr;
+            unsigned long const cpu = std::wcstoul(aCpus, &end, 10);
+            if (end != aCpus && cpu < 64)
+                processors |= 1ull << cpu;
+            aCpus = end != aCpus ? end : aCpus + 1; // skip the comma
+        }
+        std::uint64_t result = 0;
+        for (std::size_t i = 0; i < aTopology.cores.size(); ++i)
+            if (aTopology.cores[i].processors & processors)
+                result |= 1ull << i;
+        return result;
+    }
+
     // With a file, starts it straight away and exits. Nothing to say unless something went wrong.
     int launch_and_exit(const std::wstring& aFile, const selectcores::topology& aTopology, const selectcores::selection& aSelection)
     {
@@ -71,8 +90,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     {
         std::wstring const argument = arguments[i];
         if (argument == L"--cores" && i + 1 < count)
-            selection.cores = std::clamp<std::uint32_t>(std::wcstoul(arguments[++i], nullptr, 10), 1u,
+        {
+            selection.individual = false;
+            selection.range = std::clamp<std::uint32_t>(std::wcstoul(arguments[++i], nullptr, 10), 1u,
                 static_cast<std::uint32_t>(topology.cores.size()));
+        }
+        else if (argument == L"--cpus" && i + 1 < count)
+        {
+            selection.individual = true;
+            selection.picked = cores_with(arguments[++i], topology);
+        }
         else if (argument == L"--all-threads")
             selection.allThreads = true;
         else if (argument == L"--one-thread")
@@ -84,6 +111,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
         }
     }
     LocalFree(arguments);
+
+    if (selection.cores() == 0)
+    {
+        MessageBoxW(nullptr, L"There are no such CPUs. --cpus takes Task Manager\u2019s numbers, like this: --cpus 0,2,4",
+            L"SelectCores", MB_OK | MB_ICONERROR);
+        return 1;
+    }
 
     int const result = file.empty() ? selectcores::run_window(topology) : launch_and_exit(file, topology, selection);
     CoUninitialize();

@@ -10,10 +10,15 @@ For Windows 10 and 11, 64-bit (x64). Programs started with it can be 64-bit or 3
 ## Using it
 
 1. Run `SelectCores.exe`.
-2. Click a chip. That core and all those before it are selected; the rest fade to 50%.
+2. Choose the cores. The rest fade to 50%. The two icons at the top set what clicking a chip does:
+   - **Range** (the first icon) selects that core and all those before it.
+   - **Individual** (the second icon) turns just that core on or off.
 3. Drag a shortcut (`.lnk`), program (`.exe`) or batch file onto the window.
 
-The arrow keys, Home and End also change the selection. It is remembered for next time.
+Each icon keeps its own selection. The selection and the position of the window are remembered for next time.
+
+From the keyboard: R and I choose between the icons, and the arrow keys, Home and End move the end of the range. With
+individual cores they move between cores, and Space turns one on or off. T is the hardware threads checkbox.
 
 **The number** on a chip is Task Manager's number for that CPU (*Performance > CPU*, with the graph set to
 *Logical processors*).
@@ -39,6 +44,10 @@ Dropping a shortcut on the `SelectCores.exe` icon starts it with the last select
 always uses the same cores:
 
     SelectCores.exe --cores 4 "C:\path\to\program.lnk"
+
+Or, for individual cores, list their CPU numbers:
+
+    SelectCores.exe --cpus 0,2,16 "C:\path\to\program.lnk"
 
 Add `--all-threads` or `--one-thread` to override the checkbox.
 
@@ -85,7 +94,7 @@ Then, after the build:
     cmake --build build --config Release --target package
 
 In Visual Studio, choose the Release configuration and build the `PACKAGE` project. Either way you get
-`build/SelectCores-1.0.0-setup.exe`, which installs the same files as above, with a Start menu shortcut and an entry in
+`build/SelectCores-1.1.0-setup.exe`, which installs the same files as above, with a Start menu shortcut and an entry in
 *Settings > Apps*. Installing a newer version replaces the old one. If SelectCores, or a program started with it, is still running,
 the installer and uninstaller ask you to close it.
 

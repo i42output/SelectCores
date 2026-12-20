@@ -22,6 +22,7 @@
 
 #include "app/launcher.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <memory>
 
@@ -74,10 +75,19 @@ namespace selectcores
 
         // An elevated window can't have things dropped on it from Explorer, so rather than asking the
         // user to run this as administrator, start an elevated copy that does this one launch and exits.
-        launch_result launch_elevated(const std::wstring& aFile, const std::wstring& aName, const selection& aSelection)
+        launch_result launch_elevated(const std::wstring& aFile, const std::wstring& aName, const topology& aTopology, const selection& aSelection)
         {
             std::wstring const path = executable_path();
-            std::wstring const parameters = L"--cores " + std::to_wstring(aSelection.cores) +
+            std::wstring cores;
+            if (aSelection.individual)
+            {
+                for (std::size_t i = 0; i < aTopology.cores.size(); ++i)
+                    if (aSelection.includes(i))
+                        cores += (cores.empty() ? L"--cpus " : L",") + std::to_wstring(std::countr_zero(aTopology.cores[i].processors));
+            }
+            else
+                cores = L"--cores " + std::to_wstring(aSelection.range);
+            std::wstring const parameters = cores +
                 (aSelection.allThreads ? L" --all-threads \"" : L" --one-thread \"") + aFile + L"\"";
             SHELLEXECUTEINFOW info = {};
             info.cbSize = sizeof(info);
@@ -89,7 +99,7 @@ namespace selectcores
                 throw launch_error{ GetLastError() == ERROR_CANCELLED ?
                     aName + L" needs administrator rights, so it wasn\u2019t started." :
                     L"Couldn\u2019t start " + aName + L": " + system_message(GetLastError()) };
-            return { L"Starting " + aName + L" as administrator on " + count_of(aSelection.cores, L"core") + L"." };
+            return { L"Starting " + aName + L" as administrator on " + count_of(aSelection.count(), L"core") + L"." };
         }
 
         unique_handle create_job(const topology& aTopology, std::uint64_t aProcessors)
@@ -161,9 +171,9 @@ namespace selectcores
     {
         program const target = resolve(aFile);
         if (target.runAsAdministrator && !elevated())
-            return launch_elevated(aFile, target.name, aSelection);
+            return launch_elevated(aFile, target.name, aTopology, aSelection);
 
-        std::uint64_t processors = aTopology.processors(aSelection.cores, aSelection.allThreads);
+        std::uint64_t processors = aTopology.processors(aSelection.cores(), aSelection.allThreads);
         // 32-bit programs have 32-bit affinity masks, so they can't be told about processors beyond 31.
         DWORD binaryType = 0;
         if (GetBinaryTypeW(target.path.c_str(), &binaryType) && binaryType == SCS_32BIT_BINARY)
@@ -189,7 +199,7 @@ namespace selectcores
             {
                 DWORD const error = GetLastError();
                 if (error == ERROR_ELEVATION_REQUIRED)
-                    return launch_elevated(aFile, target.name, aSelection);
+                    return launch_elevated(aFile, target.name, aTopology, aSelection);
                 throw launch_error{ L"Couldn\u2019t start " + target.name + L": " + system_message(error) };
             }
         }
@@ -210,7 +220,9 @@ namespace selectcores
         ResumeThread(thread.get());
         // Closing our handle to the job doesn't lift the limit: it lasts as long as the processes in it.
 
-        std::wstring const cores = count_of(aSelection.cores, L"core");
+        // Fewer than were selected, if it's a 32-bit program and some are out of its reach.
+        std::wstring const cores = count_of(static_cast<std::uint32_t>(std::count_if(aTopology.cores.begin(), aTopology.cores.end(),
+            [processors](const core& c) { return (c.processors & processors) != 0; })), L"core");
         switch (injected)
         {
         case inject_result::Ok:
