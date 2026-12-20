@@ -74,6 +74,23 @@ In Visual Studio, build the `INSTALL` project instead. Both copy the three files
 install somewhere else, add `-DCMAKE_INSTALL_PREFIX=C:/path/of/your/choice` to the first `cmake` command, or
 `--prefix` to the install command.
 
+### Making an installer
+
+Install [NSIS](https://nsis.sourceforge.io) once:
+
+    winget install NSIS.NSIS
+
+Then, after the build:
+
+    cmake --build build --config Release --target package
+
+In Visual Studio, choose the Release configuration and build the `PACKAGE` project. Either way you get
+`build/SelectCores-1.0.0-setup.exe`, which installs the same files as above, with a Start menu shortcut and an entry in
+*Settings > Apps*. Installing a newer version replaces the old one. If SelectCores, or a program started with it, is still running,
+the installer and uninstaller ask you to close it.
+
+The installer isn't signed, so Windows SmartScreen may warn people who download it.
+
 ## Checking that it works
 
 Drop `CoreProbe64.exe` or `CoreProbe32.exe` (built alongside) on the window. It prints what it was told about the

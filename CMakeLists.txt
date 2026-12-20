@@ -20,7 +20,8 @@
 
 cmake_minimum_required(VERSION 3.21)
 
-project(SelectCores VERSION 1.0 LANGUAGES CXX RC)
+# The version is in res/SelectCores.rc as well.
+project(SelectCores VERSION 1.0.0 LANGUAGES CXX RC)
 
 if(NOT WIN32)
     message(FATAL_ERROR "SelectCores is a Windows utility.")
@@ -177,4 +178,37 @@ if(SELECTCORES_BITS EQUAL 64)
             "SelectCores: this generator builds one architecture at a time. For 32-bit programs, configure "
             "a second build with a 32-bit compiler and -DSELECTCORES_OUTPUT_DIR=${SELECTCORES_OUTPUT_DIR}")
     endif()
+endif()
+
+# ---------------------------------------------------------------------------------------------------
+# The installer: build the "package" target (PACKAGE in Visual Studio). Needs NSIS, https://nsis.sourceforge.io
+# It installs whatever the install() rules above do.
+
+if(SELECTCORES_BITS EQUAL 64)
+    set(CPACK_VERBATIM_VARIABLES TRUE)
+    set(CPACK_GENERATOR NSIS)
+    set(CPACK_PACKAGE_NAME SelectCores)
+    set(CPACK_PACKAGE_VENDOR "i42 Software")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Choose how many CPU cores a program can see and use")
+    set(CPACK_PACKAGE_FILE_NAME "SelectCores-${PROJECT_VERSION}-setup")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+    # No version in these, so that a new version replaces the old one.
+    set(CPACK_PACKAGE_INSTALL_DIRECTORY SelectCores)
+    set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY SelectCores)
+
+    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/res/installer.nsh" SELECTCORES_INSTALLER_NSH)
+    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/res/SelectCores.ico" SELECTCORES_INSTALLER_ICON)
+    set(CPACK_NSIS_PACKAGE_NAME SelectCores)
+    set(CPACK_NSIS_DISPLAY_NAME SelectCores)
+    set(CPACK_NSIS_INSTALLED_ICON_NAME SelectCores.exe)
+    set(CPACK_NSIS_MUI_ICON "${SELECTCORES_INSTALLER_ICON}")
+    set(CPACK_NSIS_MUI_UNIICON "${SELECTCORES_INSTALLER_ICON}")
+    set(CPACK_NSIS_MANIFEST_DPI_AWARE ON)
+    set(CPACK_NSIS_DEFINES "!include \"${SELECTCORES_INSTALLER_NSH}\"")
+    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!insertmacro SelectCoresWaitUntilUnused")
+    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "!insertmacro SelectCoresWaitUntilUnused")
+    set(CPACK_NSIS_CREATE_ICONS_EXTRA
+        "CreateShortCut \"$SMPROGRAMS\\$STARTMENU_FOLDER\\SelectCores.lnk\" \"$INSTDIR\\SelectCores.exe\"")
+    set(CPACK_NSIS_DELETE_ICONS_EXTRA "Delete \"$SMPROGRAMS\\$MUI_TEMP\\SelectCores.lnk\"")
+    include(CPack)
 endif()
